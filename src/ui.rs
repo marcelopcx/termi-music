@@ -915,8 +915,10 @@ fn partir(texto: &str, ancho: usize) -> Vec<String> {
     filas
 }
 
-/// Pinta el verso activo en fuente grande (3 filas por renglón) si cabe y es legible,
-/// con un barrido de luz continuo y suave. Devuelve `(y_inicio_anteriores, y_inicio_siguientes)`.
+/// Pinta el verso activo en tipografía proporcional (`Escala::Grande` y, si la ventana
+/// es más reducida o el verso es muy largo, baja suavemente a `Escala::Mediana`),
+/// manteniendo siempre el barrido de luz continuo en cualquier alfabeto.
+/// Devuelve `(y_inicio_anteriores, y_inicio_siguientes, escala_usada)`.
 fn pintar_verso_grande(
     filas: &mut [Line<'static>],
     foco_y: isize,
@@ -924,7 +926,7 @@ fn pintar_verso_grande(
     ancho_max: usize,
     prog: f64,
     p: Paleta,
-) -> (isize, isize) {
+) -> (isize, isize, Option<fuente::Escala>) {
     let alto_total = filas.len();
     let mut poner = |y: isize, linea: Line<'static>| {
         if let Some(slot) = usize::try_from(y).ok().and_then(|y| filas.get_mut(y)) {
@@ -932,47 +934,78 @@ fn pintar_verso_grande(
         }
     };
 
-    let usar_grande = ancho_max >= 32 && alto_total >= 9 && fuente::soportado(verso);
-    if usar_grande {
-        let renglones = fuente::partir_grande(verso, ancho_max);
-        let max_renglones = ((alto_total.saturating_sub(4)) / 4).clamp(1, 4);
-        if renglones.len() <= max_renglones
-            && renglones.iter().all(|r| fuente::ancho_grande(r) <= ancho_max)
-        {
-            let bloques: Vec<[Vec<char>; 3]> = renglones
-                .iter()
-                .map(|r| fuente::render_tres_filas(r))
-                .collect();
-            let total_cols: usize = bloques.iter().map(|b| b[0].len()).sum();
-            let frente = prog.clamp(0.0, 1.0) * total_cols as f64;
-            let alto_bloque = (bloques.len() * 4 - 1) as isize;
-            let y_top = (foco_y - alto_bloque / 2)
-                .clamp(1, (alto_total as isize - alto_bloque - 1).max(1));
-            let mut offset_col = 0usize;
+    if ancho_max >= 18 && alto_total >= 6 && fuente::soportado(verso) {
+        // Intentar primero Grande; si la ventana es estrecha/baja o requiere demasiados renglones,
+        // escalar suavemente a Mediana para conservar proporción sin desplomarse a 1 línea.
+        let escalas = if ancho_max < 46 || alto_total < 12 {
+            &[fuente::Escala::Mediana][..]
+        } else {
+            &[fuente::Escala::Grande, fuente::Escala::Mediana][..]
+        };
 
-            for (bi, bloque) in bloques.iter().enumerate() {
-                let cols = bloque[0].len();
-                let y_base = y_top + (bi as isize) * 4;
-                for (r, fila_chars) in bloque.iter().enumerate() {
-                    let mut spans = Vec::with_capacity(cols);
-                    for (c, &ch) in fila_chars.iter().enumerate() {
-                        if ch == ' ' {
-                            spans.push(Span::raw(" "));
-                        } else {
-                            let col = color_barrido((offset_col + c) as f64, frente, 7.0, p);
-                            spans.push(Span::styled(ch.to_string(), Style::new().fg(col)));
-                        }
-                    }
-                    poner(y_base + r as isize, Line::from(spans));
+        for &escala in escalas {
+            let filas_r = fuente::filas_por_renglon(verso, escala);
+            let paso_r = filas_r + 1;
+            let espacio_disp = alto_total.saturating_sub(2);
+            let max_renglones = (espacio_disp / paso_r).clamp(1, 4);
+            let renglones = fuente::partir_en_escala(verso, escala, ancho_max);
+            let alto_bloque_u = renglones.len() * paso_r - 1;
+            let cabe_ancho = renglones
+                .iter()
+                .all(|r| fuente::ancho_en_escala(r, escala) <= ancho_max);
+
+            // En Grande preferimos <= 2 renglones (o <= 3 si hay bastante altura) antes de pasar a Mediana
+            let limite_reng = if escala == fuente::Escala::Grande {
+                if alto_total >= 24 {
+                    max_renglones.min(3)
+                } else {
+                    max_renglones.min(2)
                 }
-                offset_col += cols;
+            } else {
+                max_renglones
+            };
+
+            if renglones.len() <= limite_reng && alto_bloque_u <= espacio_disp && cabe_ancho {
+                let bloques: Vec<Vec<Vec<char>>> = renglones
+                    .iter()
+                    .map(|r| fuente::render_filas(r, escala))
+                    .collect();
+                let total_cols: usize = bloques
+                    .iter()
+                    .map(|b| b.first().map_or(0, |r| r.len()))
+                    .sum();
+                let frente = prog.clamp(0.0, 1.0) * total_cols as f64;
+                let alto_bloque = alto_bloque_u as isize;
+                let y_top = (foco_y - alto_bloque / 2)
+                    .clamp(1, (alto_total as isize - alto_bloque - 1).max(1));
+                let mut offset_col = 0usize;
+                let brillo = if escala == fuente::Escala::Grande { 7.0 } else { 5.0 };
+
+                for (bi, bloque) in bloques.iter().enumerate() {
+                    let cols = bloque.first().map_or(0, |r| r.len());
+                    let y_base = y_top + (bi * paso_r) as isize;
+                    for (r, fila_chars) in bloque.iter().enumerate() {
+                        let mut spans = Vec::with_capacity(cols);
+                        for (c, &ch) in fila_chars.iter().enumerate() {
+                            if ch == ' ' {
+                                spans.push(Span::raw(" "));
+                            } else {
+                                let col =
+                                    color_barrido((offset_col + c) as f64, frente, brillo, p);
+                                spans.push(Span::styled(ch.to_string(), Style::new().fg(col)));
+                            }
+                        }
+                        poner(y_base + r as isize, Line::from(spans));
+                    }
+                    offset_col += cols;
+                }
+                return (y_top - 2, y_top + alto_bloque + 2, Some(escala));
             }
-            return (y_top - 2, y_top + alto_bloque + 2);
         }
     }
 
-    // Fallback elegante en texto normal cuando el verso es muy largo o tiene alfabetos no latinos
-    let util = ancho_max.min(76).saturating_sub(6).max(16);
+    // Último recurso solo para ventanas extremadamente diminutas (< 18 cols o < 6 filas)
+    let util = ancho_max.min(76).saturating_sub(4).max(12);
     let trozos = partir(verso, util);
     let total_chars: usize = trozos.iter().map(|x| x.chars().count() + 1).sum();
     let frente = prog.clamp(0.0, 1.0) * total_chars as f64;
@@ -987,12 +1020,33 @@ fn pintar_verso_grande(
         desde += trozo.chars().count() + 1;
     }
     let alto = trozos.len() as isize;
-    (foco_y - 2, foco_y + alto + 1)
+    (foco_y - 2, foco_y + alto + 1, None)
 }
 
 fn dibujar_letra(f: &mut Frame, app: &mut App, area: Rect, p: Paleta) {
     let t_suave = app.tiempo_suave();
     let t_real = app.iniciado_en.elapsed().as_secs_f64();
+
+    // Si la canción todavía está cargando, no reproducir ni animar en bucle ningún verso:
+    // mostrar los orbes grandes de espera hasta que el audio realmente empiece a sonar.
+    if app.cargando {
+        let b = caja(t("Karaoke  ·  z/c desfase  ·  l cerrar"), true, p);
+        let dentro = b.inner(area);
+        f.render_widget(b, area);
+        app.zonas.contenido = dentro;
+        let alto = dentro.height as usize;
+        let mut filas: Vec<Line> = vec![Line::default(); alto];
+        let medio = (alto / 2) as isize;
+        pintar_orbes_grandes(
+            &mut filas,
+            medio,
+            t_real,
+            Some(t("Cargando canción…").to_string()),
+            p,
+        );
+        f.render_widget(Paragraph::new(filas).alignment(Alignment::Center), dentro);
+        return;
+    }
 
     let idx_actual: isize = match &app.letra {
         Some(Letra::Sincronizada(l)) => {
@@ -1047,13 +1101,17 @@ fn dibujar_letra(f: &mut Frame, app: &mut App, area: Rect, p: Paleta) {
     app.zonas.contenido = dentro;
 
     let alto = dentro.height as usize;
-    let ancho_grande_max = (dentro.width as usize).saturating_sub(6);
-    let ancho_medio_max = (dentro.width as usize).saturating_sub(8).max(20);
-    let util_normal = (dentro.width as usize).min(76).saturating_sub(4).max(16);
-    let foco_y = ((alto * 46) / 100).clamp(5, alto.saturating_sub(6).max(5)) as isize;
+    let ancho_grande_max = (dentro.width as usize).saturating_sub(4).max(12);
+    let ancho_medio_max = (dentro.width as usize).saturating_sub(6).max(16);
+    let util_normal = (dentro.width as usize).min(76).saturating_sub(4).max(14);
+    let foco_y = ((alto * 46) / 100).clamp(4, alto.saturating_sub(5).max(4)) as isize;
 
     // Convierte un verso a MAYÚSCULAS con tracking espaciado ("H O L A   M U N D O").
+    // Para scripts CJK evita ensanchar en exceso los ideogramas (que ya ocupan 2 columnas).
     let espaciado = |s: &str| -> String {
+        if fuente::tiene_cjk(s) {
+            return s.to_string();
+        }
         let mut out = String::with_capacity(s.len() * 2);
         let mut prev_espacio = false;
         for (i, ch) in s.to_uppercase().chars().enumerate() {
@@ -1073,26 +1131,46 @@ fn dibujar_letra(f: &mut Frame, app: &mut App, area: Rect, p: Paleta) {
         out
     };
 
-    // Renderiza un verso de contexto (-1 o +1) en 3 filas grandes de un solo color
-    // si la pantalla tiene altura suficiente y el verso cabe en 1 renglón grande.
-    let bloque_contexto_grande = |s: &str, col: Color| -> Option<[Line<'static>; 3]> {
-        if alto < 17 || ancho_grande_max < 36 || !fuente::soportado(s) {
-            return None;
-        }
-        if fuente::ancho_grande(s) > ancho_grande_max {
-            return None;
-        }
-        let b = fuente::render_tres_filas(s);
-        let estilo = Style::new().fg(col);
-        Some(std::array::from_fn(|r| {
-            let txt: String = b[r].iter().collect();
-            Line::from(Span::styled(txt, estilo))
-        }))
-    };
+    // Renderiza un verso de contexto (-1 o +1) en bloque proporcional de un solo color:
+    // mantiene la jerarquía visual respecto a la escala del verso activo.
+    let bloque_contexto_prop =
+        |s: &str, col: Color, escala_activa: Option<fuente::Escala>| -> Option<Vec<Line<'static>>> {
+            if !fuente::soportado(s) || ancho_grande_max < 24 {
+                return None;
+            }
+            // Solo pintamos bloque bitmap en contexto cuando el verso activo es Grande
+            // (así nunca queda un verso de contexto igual o más grande que el activo en ventanas chicas).
+            if escala_activa != Some(fuente::Escala::Grande) {
+                return None;
+            }
+            let candidatos: &[fuente::Escala] = if alto >= 20 && !fuente::tiene_cjk(s) {
+                &[fuente::Escala::Grande, fuente::Escala::Mediana]
+            } else if alto >= 14 {
+                &[fuente::Escala::Mediana]
+            } else {
+                return None;
+            };
+            for &esc in candidatos {
+                if fuente::ancho_en_escala(s, esc) <= ancho_grande_max {
+                    let b = fuente::render_filas(s, esc);
+                    let estilo = Style::new().fg(col);
+                    return Some(
+                        b.into_iter()
+                            .map(|fila| {
+                                let txt: String = fila.into_iter().collect();
+                                Line::from(Span::styled(txt, estilo))
+                            })
+                            .collect(),
+                    );
+                }
+            }
+            None
+        };
 
     let pintar_contexto = |filas: &mut [Line<'static>],
                            y_arriba_ini: isize,
                            y_abajo_ini: isize,
+                           escala_activa: Option<fuente::Escala>,
                            anteriores: &[&str],
                            siguientes: &[&str]| {
         let mut poner = |y: isize, linea: Line<'static>| {
@@ -1101,7 +1179,7 @@ fn dibujar_letra(f: &mut Frame, app: &mut App, area: Rect, p: Paleta) {
             }
         };
 
-        // Siguientes (abajo): +1 en fuente grande suave; +2 espaciado; +3 normal tenue
+        // Siguientes (abajo): +1 proporcional; +2 espaciado; +3 normal tenue
         let mut y = y_abajo_ini + 1;
         for (d, s) in siguientes.iter().take(3).enumerate() {
             if y >= alto as isize - 1 {
@@ -1109,12 +1187,13 @@ fn dibujar_letra(f: &mut Frame, app: &mut App, area: Rect, p: Paleta) {
             }
             if d == 0 {
                 let col_sig = mezclar_color(p.tenue, p.texto_sec, 0.75);
-                if let Some(bloque) = bloque_contexto_grande(s, col_sig) {
-                    if y + 2 < alto as isize {
+                if let Some(bloque) = bloque_contexto_prop(s, col_sig, escala_activa) {
+                    let h = bloque.len() as isize;
+                    if y + h - 1 < alto as isize {
                         for (r, linea) in bloque.into_iter().enumerate() {
                             poner(y + r as isize, linea);
                         }
-                        y += 5;
+                        y += h + 2;
                         continue;
                     }
                 }
@@ -1132,7 +1211,7 @@ fn dibujar_letra(f: &mut Frame, app: &mut App, area: Rect, p: Paleta) {
                     util_normal,
                 ),
             };
-            let trozos = if d <= 1 && texto.chars().count() <= ancho_l {
+            let trozos = if d <= 1 && Span::raw(&texto).width() <= ancho_l {
                 vec![texto]
             } else {
                 partir(s, util_normal)
@@ -1144,7 +1223,7 @@ fn dibujar_letra(f: &mut Frame, app: &mut App, area: Rect, p: Paleta) {
             y += 1;
         }
 
-        // Anteriores (arriba): -1 en fuente grande atenuada (con fade); -2 espaciado muy tenue
+        // Anteriores (arriba): -1 proporcional atenuado (con fade); -2 espaciado muy tenue
         let mut y = y_arriba_ini - 1;
         for (d, s) in anteriores.iter().rev().take(2).enumerate() {
             if y <= 0 {
@@ -1153,8 +1232,9 @@ fn dibujar_letra(f: &mut Frame, app: &mut App, area: Rect, p: Paleta) {
             if d == 0 {
                 let base_ant = mezclar_color(p.fondo_sel, p.tenue, 0.85);
                 let col_ant = mezclar_color(p.texto_brillante, base_ant, ease_entrada);
-                if let Some(bloque) = bloque_contexto_grande(s, col_ant) {
-                    let y_top = y - 2;
+                if let Some(bloque) = bloque_contexto_prop(s, col_ant, escala_activa) {
+                    let h = bloque.len() as isize;
+                    let y_top = y - (h - 1);
                     if y_top >= 0 {
                         for (r, linea) in bloque.into_iter().enumerate() {
                             poner(y_top + r as isize, linea);
@@ -1176,7 +1256,7 @@ fn dibujar_letra(f: &mut Frame, app: &mut App, area: Rect, p: Paleta) {
                     ancho_medio_max,
                 ),
             };
-            let trozos = if texto.chars().count() <= ancho_l {
+            let trozos = if Span::raw(&texto).width() <= ancho_l {
                 vec![texto]
             } else {
                 partir(s, util_normal)
@@ -1195,25 +1275,31 @@ fn dibujar_letra(f: &mut Frame, app: &mut App, area: Rect, p: Paleta) {
             let ahora = t_suave + app.desfase;
             let actual = usize::try_from(idx_actual).ok().and_then(|i| l.get(i));
 
-            let (y_arr, y_abj) = if let Some((inicio, s)) = actual {
+            let (y_arr, y_abj, esc_act) = if let Some((inicio, s)) = actual {
                 let fin = l.get(idx_actual as usize + 1).map_or(inicio + 5.0, |x| x.0);
                 if s.trim().is_empty() {
                     let falta = (fin - ahora).ceil().max(0.0) as usize;
                     let extra = if falta > 2 { Some(format!("{falta}s")) } else { None };
-                    pintar_orbes_grandes(&mut filas, foco_y, t_real, extra, p)
+                    let (a, b) = pintar_orbes_grandes(&mut filas, foco_y, t_real, extra, p);
+                    (a, b, Some(fuente::Escala::Grande))
                 } else {
                     let dura = (fin - inicio)
                         .min(s.chars().count() as f64 / 9.5 + 0.9)
                         .max(0.5);
-                    let prog = ((ahora - inicio) / dura).clamp(0.0, 1.0);
+                    let prog = if app.sonando {
+                        ((ahora - inicio) / dura).clamp(0.0, 1.0)
+                    } else {
+                        0.0
+                    };
                     pintar_verso_grande(&mut filas, foco_y, s.trim(), ancho_grande_max, prog, p)
                 }
             } else if let Some((primera, _)) = l.first() {
                 let falta = (primera - ahora).ceil().max(0.0) as usize;
                 let extra = if falta > 0 { Some(format!("{falta}s")) } else { None };
-                pintar_orbes_grandes(&mut filas, foco_y, t_real, extra, p)
+                let (a, b) = pintar_orbes_grandes(&mut filas, foco_y, t_real, extra, p);
+                (a, b, Some(fuente::Escala::Grande))
             } else {
-                (foco_y - 2, foco_y + 2)
+                (foco_y - 2, foco_y + 2, None)
             };
 
             let anteriores: Vec<&str> = l
@@ -1228,7 +1314,7 @@ fn dibujar_letra(f: &mut Frame, app: &mut App, area: Rect, p: Paleta) {
                 .map(|(_, s)| s.trim())
                 .filter(|s| !s.is_empty())
                 .collect();
-            pintar_contexto(&mut filas, y_arr, y_abj, &anteriores, &siguientes);
+            pintar_contexto(&mut filas, y_arr, y_abj, esc_act, &anteriores, &siguientes);
 
             f.render_widget(Paragraph::new(filas).alignment(Alignment::Center), dentro);
         }
@@ -1242,24 +1328,31 @@ fn dibujar_letra(f: &mut Frame, app: &mut App, area: Rect, p: Paleta) {
                 return;
             }
             let idx = idx_actual.clamp(0, versos.len() as isize - 1) as usize;
-            let prog = if app.duracion > 1.0 {
+            let prog = if app.sonando && app.duracion > 1.0 {
                 let exacto = (t_suave / app.duracion).clamp(0.0, 0.999) * versos.len() as f64;
                 exacto.fract()
             } else {
-                (t_real * 0.25).fract()
+                0.0
             };
 
             let mut filas: Vec<Line> = vec![Line::default(); alto];
-            let (y_arr, y_abj) =
+            let (y_arr, y_abj, esc_act) =
                 pintar_verso_grande(&mut filas, foco_y, versos[idx], ancho_grande_max, prog, p);
-            pintar_contexto(&mut filas, y_arr, y_abj, &versos[..idx], &versos[idx + 1..]);
+            pintar_contexto(
+                &mut filas,
+                y_arr,
+                y_abj,
+                esc_act,
+                &versos[..idx],
+                &versos[idx + 1..],
+            );
 
             f.render_widget(Paragraph::new(filas).alignment(Alignment::Center), dentro);
         }
         None => {
             let mut filas: Vec<Line> = vec![Line::default(); alto];
             let medio = (alto / 2) as isize;
-            let mensaje = if app.sonando && !app.cargando {
+            let mensaje = if app.sonando {
                 app.letra_aviso
             } else {
                 t("Pon una canción para ver su letra")

@@ -1,8 +1,8 @@
 # Termi-Music
 
-Escucha música desde la terminal, con listas propias, letras sincronizadas en grande y descargas para escuchar sin conexión.
+Reproductor de música y karaoke para la terminal, con listas propias, letras sincronizadas en grande y descargas para escuchar sin conexión.
 
-Los reproductores de escritorio suelen ser navegadores envueltos en cientos de megas de RAM solo para poner una lista de fondo. Termi-Music resuelve eso en un binario de Rust de ~1 MB que usa `mpv` para sonar, YouTube Music como catálogo y tus archivos `.tsv` como biblioteca local. Corre en macOS y Linux, tanto con teclado como con ratón.
+En lugar de abrir una aplicación de escritorio de cientos de megas de RAM solo para poner música de fondo, Termi-Music resuelve todo en un binario de Rust (~1 MB) con `ratatui`, `mpv` para sonar, YouTube Music como catálogo y archivos `.tsv` como biblioteca local. Funciona en macOS y Linux, con teclado y ratón.
 
 | Biblioteca y reproductor | Karaoke |
 |---|---|
@@ -10,28 +10,12 @@ Los reproductores de escritorio suelen ser navegadores envueltos en cientos de m
 | **Búsqueda** | **Temas y exportación** |
 | ![Búsqueda en cinco pestañas](docs/img/busqueda.png) | ![Tema Gruvbox con el menú de exportación](docs/img/exportar.png) |
 
-## Qué hace
+## Instalación
 
-- **Catálogo completo**: busca canciones, álbumes, artistas (con top canciones y discografía), playlists y videos desde cinco pestañas, o pega un enlace directo.
-- **Cola real y radio**: encola canciones al final o para que suenen a continuación, reordena la cola, activa aleatorio sin perder el orden original, repite una pista o la cola entera y deja la radio automática cuando termina lo que estabas oyendo.
-- **Audio cuidado**: normalización de volumen entre canciones (`dynaudnorm`), 6 presets de ecualizador aplicables en caliente desde `mpv`, silencio y temporizador de apagado.
-- **Karaoke legible**: pantalla completa dedicada a la letra, con tipografía grande de tres filas, barrido progresivo suave y letras de `lrclib.net` guardadas en caché local. Si una canción no tiene tiempos sincronizados, estima el avance y te deja ajustarlo.
-- **Carátulas en terminal**: miniaturas en bloques Unicode truecolor (`▀`), compatibles con `tmux` y cualquier terminal moderna.
-- **Sin conexión**: descarga listas enteras en `.m4a` con progreso visible. Cuando una canción ya está en disco, se reproduce al instante sin volver a consultar YouTube. También puedes borrar descargas individuales o limpiar todo desde la app.
-- **Trae y lleva tus listas**: importa playlists públicas de Spotify, Apple Music, YouTube y SoundCloud, o archivos `.csv`, `.m3u8`, `.json` y `.txt`. Exporta cualquier lista a CSV, M3U8, TXT, JSON o enlace de YouTube.
-- **A tu gusto**: 8 temas que cambian bordes y colores de fuente, 5 idiomas (`es`, `en`, `pt`, `fr`, `it`) y guardado automático de tu configuración.
+### 1. Requisitos
 
-## Cómo funciona
-
-![Arquitectura de Termi-Music](docs/diagramas/arquitectura.svg)
-
-La interfaz está escrita con `ratatui` y nunca toca el audio directamente: arranca `mpv` en segundo plano y le habla por un socket IPC Unix. Mientras escuchas una canción, `yt-dlp` pre-resuelve en segundo plano el enlace de la siguiente para reducir la espera al cambiar de pista, y `ffmpeg` recorta las carátulas y empaqueta las descargas `.m4a`.
-
-Tus listas viven como archivos de texto plano en `~/Music/listas/`, tus descargas en `~/Music/descargas/` y las preferencias en `~/.config/termi-music/`.
-
-## Instalar
-
-Necesitas Rust (`cargo`), `mpv`, `yt-dlp` y `curl`. `ffmpeg` es opcional, pero hace falta para ver carátulas y descargar en `.m4a`.
+- **Obligatorios**: Rust (`cargo`), `mpv`, `yt-dlp` y `curl`.
+- **Opcional recomendado**: `ffmpeg` (necesario para carátulas en terminal y descargas en `.m4a`).
 
 En **macOS**:
 
@@ -46,7 +30,7 @@ sudo apt install mpv ffmpeg curl
 pipx install yt-dlp
 ```
 
-Clona el proyecto y ejecuta el instalador:
+### 2. Compilar e instalar
 
 ```bash
 git clone https://github.com/marcelopcx/termi-music.git
@@ -54,7 +38,9 @@ cd termi-music
 sh install.sh
 ```
 
-Queda instalado en `~/.local/bin/termi-music`. Ejecútalo con:
+Esto instala el binario en `~/.local/bin/termi-music`.
+
+### 3. Abrir
 
 ```bash
 termi-music
@@ -62,31 +48,83 @@ termi-music
 
 ### Si YouTube pide verificación
 
-De vez en cuando YouTube bloquea peticiones anónimas de `yt-dlp` pidiendo confirmar que no eres un bot. Para resolverlo, indica tu navegador en `~/.config/yt-dlp/config` (tanto `mpv` como las descargas leen ese archivo solos):
+De vez en cuando YouTube bloquea peticiones anónimas de `yt-dlp` pidiendo confirmar que no eres un bot. Para resolverlo, crea o edita `~/.config/yt-dlp/config` indicando tu navegador (tanto `mpv` como las descargas lo leen automáticamente):
 
 ```text
 --cookies-from-browser firefox
 ```
 
-Sirve también `chrome`, `brave`, `safari` o una ruta concreta de perfil (por ejemplo, para navegadores basados en Firefox como Zen).
+También sirve `chrome`, `brave`, `safari` o la ruta de un perfil concreto (por ejemplo, navegadores basados en Firefox como Zen).
 
-## Uso
+## Qué incluye
 
-Todo se puede controlar con el ratón (listas, pestañas, botones y barras de progreso y volumen) o con el teclado. Dentro de la app, pulsa `?` en cualquier momento para ver todos los atajos.
+- **Catálogo completo**: busca canciones, álbumes, artistas (con top canciones y discografía), playlists y videos en cinco pestañas, o pega un enlace directo.
+- **Cola real y radio**: encola canciones al final o para que suenen a continuación, reordena la cola, activa aleatorio sin perder el orden, repite pista o cola y deja la radio automática al terminar.
+- **Karaoke en grande**: pantalla completa con tipografía grande de tres filas, barrido progresivo suave y letras de `lrclib.net` en caché local (con ajuste manual de desfase si hace falta).
+- **Audio cuidado**: normalización de volumen entre canciones (`dynaudnorm`), 6 presets de ecualizador en caliente desde `mpv`, silencio y temporizador de apagado.
+- **Carátulas en terminal**: miniaturas en bloques Unicode truecolor (`▀`), compatibles con `tmux` y cualquier terminal moderna.
+- **Modo sin conexión**: descarga listas enteras en `.m4a` con progreso visible; si una canción ya está descargada suena al instante sin consultar YouTube. También puedes borrar descargas individuales o limpiar todo desde la app.
+- **Importar y exportar listas**: importa playlists públicas de Spotify, Apple Music, YouTube y SoundCloud o archivos `.csv`, `.m3u8`, `.json` y `.txt`, y exporta cualquier lista a CSV, M3U8, TXT, JSON o enlace de YouTube.
+- **A tu gusto**: 8 temas que cambian bordes y colores de fuente, 5 idiomas (`es`, `en`, `pt`, `fr`, `it`) y guardado automático de tu estado.
 
-Los más usados:
+## Atajos
 
-- `/` buscar música o pegar un enlace (`1`–`5` o `Tab` cambian de pestaña)
-- `Enter` reproducir · `Espacio` pausar · `<` / `>` cambiar de pista · `←` / `→` avanzar o retroceder 5 s
-- `e` añadir a la cola · `E` reproducir a continuación · `v` abrir la cola
-- `f` marcar como favorita · `y` iniciar radio desde esa canción
-- `l` abrir o cerrar karaoke (`z` / `c` ajustan el desfase ±0.5 s)
-- `n` nueva lista · `r` renombrar · `D` eliminar · `F` filtrar canciones
-- `d` descargar lista · `x` / `X` borrar descargas en la sección *Descargas*
-- `I` importar lista de otra plataforma o archivo · `o` exportar lista
-- `=` cambiar ecualizador · `N` normalizar volumen · `t` temporizador · `T` cambiar tema · `i` idioma
+Todo se puede controlar también con el ratón (listas, pestañas, botones y barras de progreso y volumen). Pulsa **`?`** dentro de la app para ver todos los atajos en cualquier momento.
 
-## Código
+### Reproducción y cola
+
+| Tecla | Acción |
+|---|---|
+| `Enter` | Reproducir la canción seleccionada |
+| `Espacio` | Pausar o reanudar |
+| `<` / `>` | Pista anterior / siguiente |
+| `←` / `→` | Retroceder o avanzar 5 segundos |
+| `e` / `E` | Añadir a la cola / Reproducir a continuación |
+| `v` | Abrir la vista de cola |
+| `y` | Iniciar radio automática desde la canción actual |
+
+### Biblioteca, búsqueda y listas
+
+| Tecla | Acción |
+|---|---|
+| `/` | Buscar música o pegar un enlace (`1`–`5` o `Tab` cambian de pestaña) |
+| `f` | Marcar o quitar de favoritos |
+| `n` / `r` / `D` | Nueva lista / Renombrar lista / Eliminar |
+| `F` | Filtrar canciones dentro de la lista actual |
+| `I` | Importar lista desde otra plataforma o archivo |
+| `o` | Exportar lista (CSV, M3U8, TXT, JSON o enlace) |
+
+### Karaoke y descargas
+
+| Tecla | Acción |
+|---|---|
+| `l` | Abrir o cerrar modo karaoke |
+| `z` / `c` | Ajustar desfase de la letra (±0.5 s) |
+| `d` | Descargar lista para escuchar sin conexión |
+| `x` / `X` | Borrar descarga seleccionada / Borrar todas (en *Descargas*) |
+
+### Audio, temas y generales
+
+| Tecla | Acción |
+|---|---|
+| `=` | Cambiar preset de ecualizador (6 presets) |
+| `N` | Activar o desactivar normalización de volumen |
+| `t` | Configurar temporizador de apagado |
+| `T` | Cambiar tema (8 temas) |
+| `i` | Cambiar idioma (`es`, `en`, `pt`, `fr`, `it`) |
+| `?` / `q` | Ayuda / Salir |
+
+## Cómo funciona
+
+![Arquitectura de Termi-Music](docs/diagramas/arquitectura.svg)
+
+La interfaz está escrita en Rust con `ratatui` y delega el audio a `mpv` mediante un socket IPC Unix en segundo plano. Mientras escuchas una canción, `yt-dlp` pre-resuelve en paralelo el enlace de la siguiente para reducir la espera al cambiar de pista, y `ffmpeg` recorta las carátulas y empaqueta las descargas `.m4a`.
+
+- **Listas de reproducción**: `~/Music/listas/` (archivos `.tsv`)
+- **Descargas sin conexión**: `~/Music/descargas/`
+- **Preferencias y estado**: `~/.config/termi-music/`
+
+## Estructura del código
 
 ```text
 src/
